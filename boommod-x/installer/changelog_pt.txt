@@ -1,6 +1,8 @@
 Nightzim BoomMod X - novidades
 (mais novas primeiro; histórico completo: github.com/fcirera/Nightzim-BoomMod/blob/main/CHANGELOG.md)
 
+• VR (v1.3.3): grande melhoria de desempenho nos óculos VR e muito menos flick para quem joga em VR. O filtro de rastreio da cabeça foi refeito e conferido com um simulador de Quest 3 e com gravações reais: as explosões agora ficam fixas no mundo enquanto você vira a cabeça, e a detecção dos olhos não se confunde mais com passes de render extras. Compilado para ReShade 6.8.0 e mais novos.
+
 • Câmera à noite e VR (v1.3.2, correção): à noite as explosões e a fumaça dos mísseis saíam do lugar quando a câmera girava. O jogo entrega dezenas de câmeras por quadro (luzes, sombras) e o add-on às vezes ficava com a errada; agora só vale a que coincide com a câmera principal. No VR as explosões sumiam por longos períodos: o add-on confundia o espelho na janela do PC com os olhos do headset e largava os olhos ao reaprender a câmera. Agora o tamanho dos olhos fica fixado na primeira detecção e o desenho volta na hora. O rastro do SCUD à noite não sai mais iluminado como se fosse dia. Instalador: quem usa bin-mt não recebe mais o aviso falso de que o add-on não está em bin, e o instalador avisa se o ReShade estiver instalado como camada OpenXR (isso impede os efeitos no VR). Também nesta versão: suporte ao mod Nightzim Fattah (rastro de fumaça, chama e brilho de reentrada do míssil Fattah-1, com a explosão da JDAM no impacto) e uma ferramenta de diagnóstico ([depuracao] rastro=1 no NightzimBoom.ini) que grava recortes da imagem para achar efeitos fora do lugar.
 
 • Queda de aeronave (v1.3.1, TESTE): quando um avião ou helicóptero bate no chão, sai a bola de fogo de querosene e fica o incêndio com fumaça preta. São 4 variantes para comparar (A rasante, B mergulho, C baixa energia, D oblíquo + explosão secundária); escolha uma na aba OPÇÕES, em "Queda de aeronave (teste)", e aplique. No jogo, mire o terreno e aperte Ctrl+Shift+Q para ver sem precisar derrubar ninguém. Também nesta versão: no VR, a posição das explosões deixa de pular quando a captura da câmera do olho falha por alguns quadros.
@@ -91,4 +93,4 @@ Nightzim BoomMod X - novidades
 
 • Saia de poeira (prévia): camada separada de poeira levantada pela onda de choque rente ao chão, por cima das explosões existentes. Só em prévia offline, ainda fora do mod.
 
-• Blender: add-on nightzim_boom 0.2.0 abre os volumes .nzv do mod como volumes OpenVDB animados.
+• Blender: add-on nightzim_boom 0.2.0 abre os volumes .nzv do mod como volumes OpenVDB animados.

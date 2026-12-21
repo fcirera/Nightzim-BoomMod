@@ -462,6 +462,7 @@ struct DepthCopy
 // na imagem final de cada olho (alvo RGBA8 do tamanho do olho), antes de ela ir para o oculos.
 struct Eye { ID3D11Resource *dsv = nullptr; DepthCopy scene, cock; VP3 cam; uint64_t seen = 0; int order = -1; bool have_scene = false; uint32_t copied = 0; UINT w = 0, h = 0; };
 static Eye g_eye[2];
+static int g_eye_lock_fmt = 0;	// formato da imagem de cor dos olhos verdadeiros (passadas impostoras, de outro formato, ficam de fora)
 static ID3D11Resource *g_final_dsv[2] = {};	// passadas finais (uma por olho), escolhidas no fim do quadro anterior
 static bool g_final_done[2] = {};
 static int g_eye_order_n = 0, g_final_n = 0;
@@ -659,8 +660,9 @@ static void depth_end_frame()
 		{
 			const DStat &d = kv.second;
 			// olho ja conhecido continua valendo enquanto o jogo desenhar nele, mesmo sem a camera lida neste quadro (reaprendendo)
-			if (g_eye_lock_w) { Eye *e0 = eye_of(kv.first); if (e0 && d.has_rt && d.draws >= 150) e0->seen = fr; }
+			if (g_eye_lock_w) { Eye *e0 = eye_of(kv.first); if (e0 && d.has_rt && d.draws >= 20) e0->seen = fr; }	// olho conhecido e fiel: so deixa de valer apos 600 quadros sem desenho (a contagem cai perto de 150 e passadas impostoras tomavam o lugar)
 			if (kv.first == g_sel || tex_matches_screen(kv.first) || !d.has_rt || d.draws < 150 || !d.cam3.ok) continue;
+			if (g_eye_lock_fmt && d.rfmt != g_eye_lock_fmt) continue;	// outro formato de cor: passada impostora (pod, copia do upscaler...), nao e olho
 			if (vlen3(d.cam3.B) < 0.35f) continue;	// campo de visao estreito: nao e olho (pod, espelhos pequenos...)
 			ID3D11Texture2D *t = nullptr; D3D11_TEXTURE2D_DESC td = {};
 			if (SUCCEEDED(kv.first->QueryInterface(__uuidof(ID3D11Texture2D), (void **)&t))) { t->GetDesc(&td); t->Release(); }
@@ -688,8 +690,10 @@ static void depth_end_frame()
 		}
 		int ne = 0;
 		for (auto &e : g_eye) { if (e.dsv && fr - e.seen > (g_eye_lock_w ? 600u : 90u)) { e.scene.release(); e.cock.release(); e = Eye(); } if (e.dsv) ne++; }
+		if (!ne) g_eye_lock_fmt = 0;
 		if (!g_eye_lock_w && g_eye[0].dsv && g_eye[1].dsv && g_eye[0].w == g_eye[1].w && g_eye[0].h == g_eye[1].h && g_eye[0].w < g_eye[0].h * 1.2f)
-		{ g_eye_lock_w = g_eye[0].w; g_eye_lock_h = g_eye[0].h; logf("VR: headset identificado, olhos de %ux%u; outros tamanhos passam a ser ignorados", g_eye_lock_w, g_eye_lock_h); }
+		{ { auto i0 = g_dstat.find(g_eye[0].dsv), i1 = g_dstat.find(g_eye[1].dsv); if (i0 != g_dstat.end() && i1 != g_dstat.end() && i0->second.rfmt && i0->second.rfmt == i1->second.rfmt) g_eye_lock_fmt = i0->second.rfmt; }
+		  g_eye_lock_w = g_eye[0].w; g_eye_lock_h = g_eye[0].h; logf("VR: headset identificado, olhos de %ux%u (formato de cor %d); outros tamanhos e formatos passam a ser ignorados", g_eye_lock_w, g_eye_lock_h, g_eye_lock_fmt); }
 		// com o headset identificado, a profundidade do tamanho da tela (espelho) nao desliga mais o VR
 		bool was = g_vr; g_vr = cfg.vr_on && ne > 0 && (!g_sel || g_eye_lock_w);	// (no monitor sempre ha uma profundidade do tamanho da tela)
 		if (g_vr != was && cfg.vr_log) logf(g_vr ? "VR: desenhando as explosoes em cada olho (%d olho(s))" : "VR: sem olhos detectados - volta ao modo monitor (olhos %d, profundidade de tela %s)", ne, g_sel ? "escolhida" : "nao");
@@ -2071,71 +2075,8 @@ static void pod_inject(ID3D11DeviceContext *ctx, ID3D11Resource *dsv, ID3D11Rend
 // angular; (2) descarta capturas que saltam demais e usa a ultima boa + deslocamento do Lua + extrapolacao curta; (3) interpola
 // a posicao do Lua entre os ticks pela velocidade.
 static double qpc_s() { static LARGE_INTEGER f = {}; if (!f.QuadPart) QueryPerformanceFrequency(&f); LARGE_INTEGER c; QueryPerformanceCounter(&c); return (double)c.QuadPart / (double)f.QuadPart; }
-struct HeadSt { bool ok = false; float c[3][3] = {}, vel[3][3] = {}, len[3] = {1, 1, 1}; double tq = 0; };
-static HeadSt g_head[2];
-static void head_filter(int idx, const Cam &lua, VP3 &vp)
-{
-	if (idx < 0 || idx > 1) return;
-	HeadSt &H = g_head[idx];
-	const double *Lb[3] = {lua.x, lua.y, lua.z};	// frente, cima, direita do Lua
-	float *V[3] = {vp.A, vp.B, vp.C};			// frente, direita, cima da camera lida
-	double tn = qpc_s(); float c[3][3], ln[3];
-	for (int i = 0; i < 3; i++)
-	{
-		ln[i] = vlen3(V[i]);
-		for (int j = 0; j < 3; j++) c[i][j] = (float)(V[i][0] * Lb[j][0] + V[i][1] * Lb[j][1] + V[i][2] * Lb[j][2]);
-	}
-	bool accept = true; double dt = tn - H.tq; float ang = 0.f;
-	if (H.ok && ln[0] > 1e-6f)
-	{
-		float pr[3]; double ex = std::min(dt, 0.2);
-		for (int j = 0; j < 3; j++) pr[j] = H.c[0][j] + H.vel[0][j] * (float)ex;
-		float lp = vlen3(pr); if (lp > 1e-6f) { float d = (c[0][0] * pr[0] + c[0][1] * pr[1] + c[0][2] * pr[2]) / (ln[0] * lp); ang = acosf(std::max(-1.f, std::min(1.f, d))) * 57.29578f; }
-		float lim = (float)std::min(70.0, std::max(8.0, 600.0 * dt));
-		if (ang > lim && dt < 1.5) accept = false;
-	}
-	static DWORD tl = 0; static int nrej = 0;
-	if (accept)
-	{
-		if (H.ok && dt > 1e-4 && dt < 0.1) for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) H.vel[i][j] = 0.5f * H.vel[i][j] + 0.5f * (c[i][j] - H.c[i][j]) / (float)dt;
-		else memset(H.vel, 0, sizeof H.vel);
-		memcpy(H.c, c, sizeof c); for (int i = 0; i < 3; i++) H.len[i] = ln[i]; H.tq = tn; H.ok = true;
-		return;
-	}
-	nrej++;
-	float o[3][3];
-	if (dt > 1.0)
-	{ memset(o, 0, sizeof o); o[0][0] = H.len[0]; o[1][2] = H.len[1]; o[2][1] = H.len[2]; }	// cabeca perdida ha muito tempo: Lua puro
-	else
-	{
-		float ex = (float)std::min(dt, 0.2);
-		for (int i = 0; i < 3; i++)
-		{
-			for (int j = 0; j < 3; j++) o[i][j] = H.c[i][j] + H.vel[i][j] * ex;
-			float l = vlen3(o[i]); if (l > 1e-6f) for (int j = 0; j < 3; j++) o[i][j] *= H.len[i] / l;
-		}
-	}
-	for (int i = 0; i < 3; i++) for (int k = 0; k < 3; k++) V[i][k] = (float)(o[i][0] * Lb[0][k] + o[i][1] * Lb[1][k] + o[i][2] * Lb[2][k]);
-	if (GetTickCount() - tl > 5000) { tl = GetTickCount(); logf("VR: captura da camera do olho %d saltou %.0f graus (idade %.0f ms); usando a ultima pose da cabeca + Lua (%d vezes)", idx, ang, dt * 1000.0, nrej); nrej = 0; }
-}
-static struct { bool ok = false; double p[3] = {}, v[3] = {}, tq = 0; } g_lp;
-static void pos_filter(Cam &cam)
-{
-	double tn = qpc_s();
-	if (!g_lp.ok) { memcpy(g_lp.p, cam.p, 24); g_lp.tq = tn; g_lp.ok = true; return; }
-	bool ch = false; for (int i = 0; i < 3; i++) if (fabs(cam.p[i] - g_lp.p[i]) > 1e-9) ch = true;
-	if (ch)
-	{
-		double dt = tn - g_lp.tq;
-		for (int i = 0; i < 3; i++) g_lp.v[i] = (dt > 0.002 && dt < 0.2) ? (cam.p[i] - g_lp.p[i]) / dt : 0.0;
-		memcpy(g_lp.p, cam.p, 24); g_lp.tq = tn;
-	}
-	else
-	{
-		double ex = std::min(tn - g_lp.tq, 0.05);
-		for (int i = 0; i < 3; i++) cam.p[i] = g_lp.p[i] + g_lp.v[i] * ex;
-	}
-}
+std::string g_dir_ref() { return g_dir; }
+#include "vrfilter2.h"
 // ---------------------------------------------------------------- VR: desenha as explosoes na imagem final de um olho
 static int g_vrd[8] = {};	// depuracao do VR: 0 chamadas, 1 sem explosao ativa, 2 sem camera do Lua, 3 alvo invalido, 4 sem camera do olho, 5 nada a desenhar, 6 desenhou
 static void vrd_report()
